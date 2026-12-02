@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """
-IZAAX Macro Cycle Hard-Data Fetcher (US FRED Live Pipeline - 31 Series)
-Fetches all core US macroeconomic hard-data series directly from FRED CSV endpoints,
-computes YoY rates, moving averages, rolling lows, and derived Izaax v2.0 indicators,
-and outputs structured JSON for the standalone web dashboard.
+IZAAX Macro Cycle Hard-Data Fetcher (US FRED 31 Series + Taiwan NDC 6099/6100 Live Pipeline)
+- Fetches 31 US FRED official hard-data series via CSV endpoints.
+- Fetches Taiwan NDC official Open Data:
+    * Dataset 6099 (景氣指標及燈號 ZIP): scores, lights, leading/coincident indices,
+      8 component YoY series (實體基本面 vs. 金融面), export orders diffusion & semi capex imports.
+    * Dataset 6100 (臺灣採購經理人指數 CSV): monthly PMI & NMI series.
+- Outputs unified macro_data.json (gracefully degrades if any single upstream hiccups).
 """
 import csv
 import io
 import json
 import os
 import subprocess
+import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
@@ -48,16 +52,20 @@ FRED_SERIES = {
 }
 
 
-def fetch_fred_csv(series_id: str, timeout: int = 20):
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd=2015-01-01"
+def curl_bytes(url: str, timeout: int = 25) -> bytes:
     proc = subprocess.run(
         ["curl", "-fsSL", "--max-time", str(timeout), url],
         capture_output=True,
-        text=True,
         check=True,
     )
+    return proc.stdout
+
+
+def fetch_fred_csv(series_id: str, timeout: int = 20):
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd=2015-01-01"
+    text = curl_bytes(url, timeout=timeout).decode("utf-8")
     rows = []
-    reader = csv.reader(io.StringIO(proc.stdout))
+    reader = csv.reader(io.StringIO(text))
     next(reader, None)
     for row in reader:
         if len(row) < 2:
@@ -93,6 +101,214 @@ def tail_since(rows, min_date="2016-01-01"):
     return [[d, round(v, 3)] for d, v in rows if d >= min_date]
 
 
+def parse_float(s):
+    if s is None:
+        return None
+    s = str(s).strip().replace(",", "")
+    if not s or s in ("-", ".", "NA", "N/A"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def fmt_ym(yyyymm: str) -> str:
+    s = yyyymm.strip()
+    if len(s) == 6 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}"
+    return s
+
+
+def light_full_name(short_light: str) -> str:
+    s = short_light.strip()
+    return s if s.endswith("燈") else f"{s}燈"
+
+
+def fetch_taiwan_ndc_live():
+    """Fetch Taiwan NDC official Open Data 6099 (Business Cycle ZIP) & 6100 (PMI/NMI CSV)."""
+    tw_live = {"fetched_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "errors": []}
+
+    # --- Dataset 6099: Business Indicators & Signal ZIP ---
+    try:
+        meta6099 = json.loads(curl_bytes("https://data.gov.tw/api/v2/rest/dataset/6099", 20).decode("utf-8"))
+        zip_url = meta6099["result"]["distribution"][0]["resourceDownloadUrl"]
+        zbytes = curl_bytes(zip_url, 30)
+        zf = zipfile.ZipFile(io.BytesIO(zbytes))
+
+        # 1) 景氣指標與燈號.csv
+        sig_rows = list(csv.reader(io.StringIO(zf.read("景氣指標與燈號.csv").decode("utf-8-sig"))))
+        sig_hdr = sig_rows[0]
+        idx_dt = 0
+        idx_lead = next(i for i, h in enumerate(sig_hdr) if "領先指標不含趨勢" in h)
+        idx_coin = next(i for i, h in enumerate(sig_hdr) if "同時指標不含趨勢" in h)
+        idx_score = next(i for i, h in enumerate(sig_hdr) if "綜合分數" in h)
+        idx_light = next(i for i, h in enumerate(sig_hdr) if h.strip() == "景氣對策信號")
+
+        valid_sig = []
+        for r in sig_rows[1:]:
+            if len(r) <= max(idx_lead, idx_coin, idx_score, idx_light):
+                continue
+            sc = parse_float(r[idx_score])
+            if sc is None:
+                continue
+            valid_sig.append({
+                "ym": fmt_ym(r[idx_dt]),
+                "score": int(round(sc)),
+                "light": light_full_name(r[idx_light]),
+                "lead": parse_float(r[idx_lead]),
+                "coin": parse_float(r[idx_coin]),
+            })
+
+        latest = valid_sig[-1]
+        prev = valid_sig[-2] if len(valid_sig) >= 2 else latest
+        # Count consecutive streak of latest light
+        streak = 0
+        for item in reversed(valid_sig):
+            if item["light"] == latest["light"]:
+                streak += 1
+            else:
+                break
+
+        lead_mom = round((latest["lead"] / prev["lead"] - 1.0) * 100.0, 2) if (latest["lead"] and prev["lead"]) else None
+        coin_mom = round((latest["coin"] / prev["coin"] - 1.0) * 100.0, 2) if (latest["coin"] and prev["coin"]) else None
+
+        tw_live["ndc_signal"] = {
+            "latest_month": latest["ym"],
+            "score": latest["score"],
+            "prev_score": prev["score"],
+            "light": latest["light"],
+            "streak_months": streak,
+            "leading_index_no_trend": round(latest["lead"], 2) if latest["lead"] else None,
+            "leading_mom_pct": lead_mom,
+            "coincident_index_no_trend": round(latest["coin"], 2) if latest["coin"] else None,
+            "coincident_mom_pct": coin_mom,
+            "history": [[x["ym"], x["score"]] for x in valid_sig[-24:]],
+        }
+        print(f"OK TW_NDC_6099         : latest={latest['ym']} score={latest['score']} ({latest['light']}, streak={streak}m)")
+
+        # 2) 景氣對策信號構成項目.csv (compute raw YoY% for each component)
+        comp_rows = list(csv.reader(io.StringIO(zf.read("景氣對策信號構成項目.csv").decode("utf-8-sig"))))
+        comp_hdr = comp_rows[0]
+        comp_specs = [
+            ("機械及電機設備進口值", "機械及電機設備進口值 (台幣 YoY)", "實體基本面"),
+            ("海關出口值", "海關出口值 (台幣 YoY)", "實體基本面"),
+            ("工業生產指數", "工業生產指數 YoY", "實體基本面"),
+            ("製造業銷售量指數", "製造業銷售量指數 YoY", "實體基本面"),
+            ("批發、零售及餐飲業營業額", "批發、零售及餐飲業營業額 YoY", "實體基本面"),
+            ("工業及服務業加班工時", "工業及服務業加班工時 YoY", "實體基本面"),
+            ("股價指數", "股價指數 YoY", "金融面"),
+            ("貨幣總計數M1B", "貨幣總計數 M1B YoY", "金融面"),
+        ]
+        # Build date -> row map
+        by_ym = {}
+        ordered_yms = []
+        for r in comp_rows[1:]:
+            if not r or not r[0].strip():
+                continue
+            ym = fmt_ym(r[0])
+            by_ym[ym] = r
+            ordered_yms.append(ym)
+
+        def prev_year_ym(ym: str) -> str:
+            y, m = ym.split("-")
+            return f"{int(y) - 1}-{m}"
+
+        components = []
+        exports_ntd_latest = None
+        for kw, label, grp in comp_specs:
+            col_i = next((i for i, h in enumerate(comp_hdr) if kw in h), None)
+            if col_i is None:
+                continue
+            pts = []
+            for ym in ordered_yms:
+                v = parse_float(by_ym[ym][col_i]) if col_i < len(by_ym[ym]) else None
+                py = prev_year_ym(ym)
+                vp = parse_float(by_ym[py][col_i]) if (py in by_ym and col_i < len(by_ym[py])) else None
+                if v is not None and vp is not None and vp != 0:
+                    yoy = round((v / vp - 1.0) * 100.0, 2)
+                    pts.append((ym, yoy, v))
+            if len(pts) >= 2:
+                curr_ym, curr_yoy, curr_raw = pts[-1]
+                prev_ym, prev_yoy, _ = pts[-2]
+                components.append({
+                    "name": label,
+                    "group": grp,
+                    "month": curr_ym,
+                    "prev_month": prev_ym,
+                    "prev": prev_yoy,
+                    "curr": curr_yoy,
+                    "unit": "%",
+                    "raw_val": round(curr_raw, 2),
+                })
+                if kw == "海關出口值":
+                    exports_ntd_latest = {"month": curr_ym, "ntd_bn": round(curr_raw, 1), "yoy_pct": curr_yoy}
+        tw_live["ndc_components_auto"] = components
+        if exports_ntd_latest:
+            tw_live["customs_exports_ntd"] = exports_ntd_latest
+
+        # 3) 領先指標構成項目.csv (外銷訂單動向指數 + 名目半導體設備進口)
+        lead_rows = list(csv.reader(io.StringIO(zf.read("領先指標構成項目.csv").decode("utf-8-sig"))))
+        lead_hdr = lead_rows[0]
+        idx_ord = next((i for i, h in enumerate(lead_hdr) if "外銷訂單動向" in h), None)
+        idx_semi = next((i for i, h in enumerate(lead_hdr) if "半導體設備進口" in h), None)
+        lead_map = {fmt_ym(r[0]): r for r in lead_rows[1:] if r and r[0].strip()}
+        lead_yms = [fmt_ym(r[0]) for r in lead_rows[1:] if r and r[0].strip()]
+        extra_lead = {}
+        if idx_ord is not None:
+            pts = [(ym, parse_float(lead_map[ym][idx_ord])) for ym in lead_yms if idx_ord < len(lead_map[ym])]
+            pts = [(ym, v) for ym, v in pts if v is not None]
+            if pts:
+                extra_lead["export_orders_diffusion"] = {"month": pts[-1][0], "val": round(pts[-1][1], 2), "prev": round(pts[-2][1], 2) if len(pts) >= 2 else None}
+        if idx_semi is not None:
+            pts = []
+            for ym in lead_yms:
+                v = parse_float(lead_map[ym][idx_semi]) if idx_semi < len(lead_map[ym]) else None
+                py = prev_year_ym(ym)
+                vp = parse_float(lead_map[py][idx_semi]) if (py in lead_map and idx_semi < len(lead_map[py])) else None
+                if v is not None and vp is not None and vp != 0:
+                    pts.append((ym, round((v / vp - 1.0) * 100.0, 2), round(v / 1000.0, 1)))
+            if pts:
+                extra_lead["semi_equip_import"] = {"month": pts[-1][0], "yoy_pct": pts[-1][1], "ntd_bn": pts[-1][2]}
+        tw_live["ndc_leading_extras"] = extra_lead
+    except Exception as e:
+        tw_live["errors"].append(f"NDC_6099: {e}")
+        print(f"ERR TW_NDC_6099        : {e}")
+
+    # --- Dataset 6100: Taiwan PMI / NMI CSV ---
+    try:
+        meta6100 = json.loads(curl_bytes("https://data.gov.tw/api/v2/rest/dataset/6100", 20).decode("utf-8"))
+        csv_url = meta6100["result"]["distribution"][0]["resourceDownloadUrl"]
+        pmi_rows = list(csv.reader(io.StringIO(curl_bytes(csv_url, 25).decode("utf-8-sig"))))
+        pmi_pts = []
+        for r in pmi_rows[1:]:
+            if len(r) < 3:
+                continue
+            ym = fmt_ym(r[0])
+            pmi_v = parse_float(r[1])
+            nmi_v = parse_float(r[2])
+            if pmi_v is not None or nmi_v is not None:
+                pmi_pts.append({"ym": ym, "pmi": pmi_v, "nmi": nmi_v})
+        if len(pmi_pts) >= 2:
+            cur, prv = pmi_pts[-1], pmi_pts[-2]
+            tw_live["pmi_auto"] = {
+                "latest_month": cur["ym"],
+                "mfg_pmi": cur["pmi"],
+                "mfg_pmi_mom": round(cur["pmi"] - prv["pmi"], 1) if (cur["pmi"] is not None and prv["pmi"] is not None) else None,
+                "nmi": cur["nmi"],
+                "nmi_mom": round(cur["nmi"] - prv["nmi"], 1) if (cur["nmi"] is not None and prv["nmi"] is not None) else None,
+                "history_dates": [x["ym"] for x in pmi_pts[-24:]],
+                "history_pmi": [x["pmi"] for x in pmi_pts[-24:]],
+                "history_nmi": [x["nmi"] for x in pmi_pts[-24:]],
+            }
+            print(f"OK TW_PMI_6100         : latest={cur['ym']} PMI={cur['pmi']} NMI={cur['nmi']}")
+    except Exception as e:
+        tw_live["errors"].append(f"NDC_6100: {e}")
+        print(f"ERR TW_PMI_6100        : {e}")
+
+    return tw_live
+
+
 def main():
     raw = {}
     errors = {}
@@ -107,6 +323,8 @@ def main():
             except Exception as e:
                 errors[sid] = str(e)
                 print(f"ERR {sid:22s}: {e}")
+
+    tw_live = fetch_taiwan_ndc_live()
 
     icsa = raw.get("ICSA", [])
     icsa_ma13, icsa_pct_above_low = [], []
@@ -151,6 +369,7 @@ def main():
     out = {
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "errors": errors,
+        "tw_live": tw_live,
         "latest": {
             "ICSA": icsa[-1] if icsa else None,
             "ICSA_MA13": icsa_ma13[-1] if icsa_ma13 else None,
@@ -228,7 +447,7 @@ def main():
     out_path = os.path.join(base_dir, "macro_data.json")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
-    print(f"\nSaved 31 live US FRED series -> {out_path}")
+    print(f"\nSaved 31 US FRED + Taiwan NDC 6099/6100 live dataset -> {out_path}")
 
 
 if __name__ == "__main__":

@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
 """
-Builds a 100% self-contained, zero-CDN universal web dashboard (web/index.html)
-that works on any phone, tablet, desktop browser, GitHub Pages, Netlify Drop,
-or Cloudflare Pages — with built-in light/dark mode toggle and 31 live FRED series.
+Builds a 100% self-contained, zero-CDN universal web dashboard (index.html)
+combining 31 live US FRED series + live Taiwan NDC 6099/6100 open data.
 """
 import json
 import os
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = BASE
-os.makedirs(WEB_DIR, exist_ok=True)
 
 
 def pack_payload():
     us = json.load(open(os.path.join(BASE, "macro_data.json"), encoding="utf-8"))
-    tw = json.load(open(os.path.join(BASE, "taiwan_macro_data.json"), encoding="utf-8"))
+    tw_fallback_path = os.path.join(BASE, "taiwan_macro_data.json")
+    tw_manual = json.load(open(tw_fallback_path, encoding="utf-8")) if os.path.exists(tw_fallback_path) else {}
+    tw_live = us.get("tw_live") or {}
+
+    # Merge live NDC 6099/6100 data over manual fallback cleanly
+    tw = {
+        "as_of": tw_live.get("fetched_at_utc") or tw_manual.get("as_of", ""),
+        "auto_enabled": bool(tw_live.get("ndc_signal") or tw_live.get("pmi_auto")),
+        "ndc_signal": tw_live.get("ndc_signal") or tw_manual.get("ndc_signal", {}),
+        "ndc_components_auto": tw_live.get("ndc_components_auto") or [],
+        "customs_exports_ntd": tw_live.get("customs_exports_ntd"),
+        "ndc_leading_extras": tw_live.get("ndc_leading_extras") or {},
+        "pmi_auto": tw_live.get("pmi_auto") or {},
+        "manual_ref": {
+            "mof_trade": tw_manual.get("mof_trade"),
+            "export_orders": tw_manual.get("export_orders"),
+            "pmi_notes": tw_manual.get("pmi"),
+        },
+    }
+
     ser = us["series"]
 
     def trim_ser(arr, min_ym, dec=2):
@@ -26,7 +43,7 @@ def pack_payload():
         "CPI_YOY", "CORE_CPI_YOY", "CORE_PCE_YOY", "PPI_YOY", "STICKY_CORE_CPI",
         "FEDFUNDS", "REAL_RATE", "DGS10", "HY_OAS",
         "IMP_YOY", "WTI", "ISRATIO", "DGORDER_YOY", "UNRATE",
-        "JTSJOL", "PSAVERT", "HOUST", "TOTALSA"
+        "JTSJOL", "PSAVERT", "HOUST", "TOTALSA",
     ]
     w_keys = ["ICSA_MA13", "ICSA_PCT_ABOVE_LOW", "SP500"]
 
@@ -61,7 +78,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="景氣循環儀錶板" />
-  <title>景氣循環儀錶板｜IZAAX 美台總經硬數據監控</title>
+  <title>景氣循環儀錶板｜IZAAX 美台總經硬數據全自動監控</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -180,16 +197,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="row-between">
         <div>
           <div class="row">
-            <span class="badge b-warn">IZAAX v2.1 全裝置網頁版</span>
+            <span class="badge b-ok">美台雙端全自動更新 v2.2</span>
             <span class="xs muted mono" id="stamp"></span>
           </div>
           <h1>景氣循環儀錶板</h1>
-          <div class="xs muted">串接 31 項美國 FRED 官方硬數據 ＋ 台灣國發會／財政部／中經院最新數據，專供無槓桿現貨股債金配置判讀。</div>
+          <div class="xs muted">全自動串接 31 項美國 FRED 官方硬數據 ＋ 台灣國發會開放資料（6099 景氣燈號＆細項 ＋ 6100 PMI/NMI），每週五自動同步更新。</div>
         </div>
         <div class="row">
           <div class="subcard xs"><div class="muted">S&amp;P 500</div><div class="mono" style="font-size:15px;font-weight:800" id="h-sp500">-</div></div>
           <div class="subcard xs"><div class="muted">10Y 美債</div><div class="mono" style="font-size:15px;font-weight:800;color:var(--err)" id="h-dgs10">-</div></div>
-          <div class="subcard xs"><div class="muted">台灣燈號</div><div class="mono" style="font-size:15px;font-weight:800;color:var(--err)">40分・連11紅</div></div>
+          <div class="subcard xs"><div class="muted" id="h-tw-lbl">台灣燈號</div><div class="mono" style="font-size:15px;font-weight:800" id="h-tw">-</div></div>
           <button class="btn btn-sm" id="theme-toggle" title="切換深淺色主題">☀️ / 🌙</button>
         </div>
       </div>
@@ -198,7 +215,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button class="btn" data-tab="overview" data-active="true">① 總覽與景氣位階</button>
         <button class="btn" data-tab="us">② 美國硬數據照妖鏡</button>
         <button class="btn" data-tab="inflation">③ 通膨・長波與股債開關</button>
-        <button class="btn" data-tab="taiwan">④ 台灣燈號拆解＆外貿</button>
+        <button class="btn" data-tab="taiwan">④ 台灣燈號拆解＆PMI</button>
         <button class="btn" data-tab="audit2027">⑤ 2026–2027 體檢與三情境</button>
         <button class="btn" data-tab="calc">⑥ 榮景階梯持股計算機</button>
       </nav>
@@ -207,22 +224,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <!-- TAB 1: OVERVIEW -->
     <section id="tab-overview" class="tab-panel grid" style="gap:16px">
       <div class="card">
-        <div class="row" style="margin-bottom:6px">
-          <span class="badge b-warn">即時綜合診斷</span>
-          <span class="badge b-err">長波警訊：CPI 4.08% &gt; Real GDP 2.29%</span>
-          <span class="badge b-ok">就業護城河：ICSA 189K（24M 新低）</span>
-        </div>
-        <h2>目前位階：景氣「榮景期（中段偏後・實體極強但通膨反撲＋二次升息）」</h2>
-        <p class="sm muted" style="margin:6px 0 12px">
-          <strong style="color:var(--fg)">核心結論：尚未轉入真衰退，但已由「金髮少女」轉為「高估值＋高利率＋通膨干擾」躁動期，長天期美債仍非買點。</strong>
-          美國初領失業金（18.9 萬）與 JOLTS（773.9 萬）確認就業火熱、民間投資（+8.54%）與台灣 AI 出口（+58.9%）創高；
-          但 8–10 月 Core PCE 連 3 月加速至 3.26%、PPI 飆至 12.79%、Fed 已二次升息至 3.88%、消費連 6 月透支所得（2.50% vs 1.61%）、台灣 11 月 PMI 客戶存貨連 3 月過高。
-          建議依榮景階梯維持無槓桿現貨控倉（中樞 50%，區間 30–70%），債券限 5 年以下短債吃息，靜待失業金與消費反轉再切換長債。
-        </p>
+        <div class="row" style="margin-bottom:6px" id="diag-badges"></div>
+        <h2 id="diag-title">目前位階：景氣「榮景期（中段偏後・實體極強但通膨反撲＋二次升息）」</h2>
+        <p class="sm muted" style="margin:6px 0 12px" id="diag-desc"></p>
         <div class="grid g-4">
           <div class="subcard xs"><strong>① 復甦期</strong><div class="muted">去庫存尾聲・買在高通膨</div></div>
           <div class="subcard xs"><strong>② 成長期 (2023–25)</strong><div class="muted">所得&gt;消費・似易實難震盪</div></div>
-          <div class="subcard xs stage-cur"><strong style="color:var(--warn)">③ 榮景期 ● 目前</strong><div>初領失業金探低＋二次升息・啟動階梯控倉</div></div>
+          <div class="subcard xs stage-cur"><strong style="color:var(--warn)">③ 榮景期 ● 目前</strong><div>初領失業金探低＋通膨升溫・啟動階梯控倉</div></div>
           <div class="subcard xs"><strong>④ 衰退期 (未觸發)</strong><div class="muted">消費二度陡降・大舉切長債</div></div>
         </div>
       </div>
@@ -232,11 +240,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="card">
         <div class="row-between" style="margin-bottom:10px">
           <h3>五大照妖鏡實時記分板：分辨「多頭假摔」vs.「真牛轉熊」</h3>
-          <div class="row">
-            <span class="badge b-ok">1 安全</span>
-            <span class="badge b-warn">3 警戒</span>
-            <span class="badge b-err">1 過熱</span>
-          </div>
+          <div class="row" id="score-badges"></div>
         </div>
         <div class="table-wrap">
           <table>
@@ -264,28 +268,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
       <div class="grid g-2">
         <div class="card">
-          <div class="row-between"><h3>A. 初領失業金 3M 均線＆距 24M 低點增幅</h3><span class="badge b-ok">護城河穩固</span></div>
-          <div class="xs muted">防跨時代漂移指標：距 24M 低點增幅警戒線 +15%，目前僅 +5.05%</div>
+          <div class="row-between"><h3>A. 初領失業金 3M 均線＆距 24M 低點增幅</h3><span class="badge b-ok" id="b-icsa">護城河穩固</span></div>
+          <div class="xs muted">防跨時代漂移指標：距 24M 低點增幅警戒線 +15%</div>
           <div id="ch-icsa" class="chart-box"></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>B. GDP 兩階段逃頂：民間投資 vs. 民間消費 (70%)</h3><span class="badge b-ok">無衰退斷裂</span></div>
-          <div class="xs muted">2026Q3 實質 GDP +2.29%、民間消費 +2.63%、民間投資強彈 +8.54%</div>
+          <div class="row-between"><h3>B. GDP 兩階段逃頂：民間投資 vs. 民間消費 (70%)</h3><span class="badge b-ok">兩階段檢核</span></div>
+          <div class="xs muted">警訊 1：民間投資率先轉弱；警訊 2：占 70% 民間消費二度陡降</div>
           <div id="ch-gdp" class="chart-box"></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>C. 內需透支檢核：實質 PCE vs. 所得 DPI＆儲蓄率</h3><span class="badge b-warn">連 6 月透支</span></div>
-          <div class="xs muted">2026-10 消費 +2.50% 高於所得 +1.61%，個人儲蓄率壓在 4.1% 低檔</div>
+          <div class="row-between"><h3>C. 內需透支檢核：實質 PCE vs. 所得 DPI＆儲蓄率</h3><span class="badge b-warn">消費 vs. 所得</span></div>
+          <div class="xs muted">消費長期高於所得＝消耗儲蓄，須防後續內需動能彎頭</div>
           <div id="ch-cons" class="chart-box"></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>D. 美國商品進口額 YoY vs. WTI 原油價格</h3><span class="badge b-warn">防油價排擠</span></div>
-          <div class="xs muted">進口 +26.43% 強勁；WTI 於 10 月衝破 $107.56 後 11 月回落至 $82.24</div>
+          <div class="row-between"><h3>D. 美國商品進口額 YoY vs. WTI 原油價格</h3><span class="badge b-warn">原油雙面諜</span></div>
+          <div class="xs muted">緊盯油價衝破 $100 是否排擠非石油消費品與資本財進口</div>
           <div id="ch-imp" class="chart-box"></div>
         </div>
         <div class="card span-2">
-          <div class="row-between"><h3>E. 就業深度與利率敏感部門：JOLTS 職缺・新屋開工・汽車銷售</h3><span class="badge b-warn">就業強／車房受抑</span></div>
-          <div class="xs muted">JOLTS 反彈至 773.9 萬；但受高利率影響，汽車年化銷售自 6 月 1,722 萬連 4 月回落至 1,606 萬，新屋開工 130.9 萬區間震盪</div>
+          <div class="row-between"><h3>E. 就業深度與利率敏感部門：JOLTS 職缺・新屋開工・汽車銷售</h3><span class="badge b-warn">就業／車房對照</span></div>
+          <div class="xs muted">同步追蹤 JOLTS 勞動力需求與受高利率影響最直接的車市、房市動能</div>
           <div id="ch-extra" class="chart-box"></div>
         </div>
       </div>
@@ -295,38 +299,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section id="tab-inflation" class="tab-panel hidden grid" style="gap:14px">
       <div class="card">
         <h3>股債切換開關即時校驗：經典「3% + 2%」vs. v2.0 動態防呆規則</h3>
-        <div class="grid g-3" style="margin-top:10px">
-          <div class="subcard xs">
-            <div class="row-between"><strong>① 經典 3% + 2% 靜態檢核</strong><span class="badge b-warn">分歧</span></div>
-            <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">GDP 2.29% + Core CPI 2.87% = 5.16%</div>
-            <div class="muted">合計 &gt;5% 偏股，但 GDP &lt;3%；2016–19 榮景 GDP 亦僅 2.1%–2.3% 卻大漲 +85%，不可單靠固定 3% 線誤賣。</div>
-          </div>
-          <div class="subcard xs">
-            <div class="row-between"><strong>② 智富專欄二次升息驗證</strong><span class="badge b-err">長債逆風</span></div>
-            <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">Fed 3.63%→3.88% ｜ 10Y 4.93%</div>
-            <div class="muted">Core PCE 連 3 月升至 3.26%、實質利率轉負 (-0.20%) 逼使二次升息；2026H2 拉長美債 Duration 遭重擊。</div>
-          </div>
-          <div class="subcard xs">
-            <div class="row-between"><strong>③ v2.0 共振防呆結論</strong><span class="badge b-ok">未達換長債點</span></div>
-            <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">短債守息・靜待失業金與消費反轉</div>
-            <div class="muted">須同時滿足「ICSA 3M MA 反轉 +15%」且「核心通膨轉弱或消費二度陡降」，才切長天期美債。</div>
-          </div>
-        </div>
+        <div class="grid g-3" style="margin-top:10px" id="bond-switch-cards"></div>
       </div>
       <div class="grid g-2">
         <div class="card">
-          <div class="row-between"><h3>F. 通膨傳導鏈：PPI → CPI → Core PCE → 黏性通膨</h3><span class="badge b-err">二次反撲</span></div>
-          <div class="xs muted">2026-10 PPI +12.79%、CPI +4.08%、Core PCE +3.26%、Sticky +3.06%</div>
+          <div class="row-between"><h3>F. 通膨傳導鏈：PPI → CPI → Core PCE → 黏性通膨</h3><span class="badge b-err" id="b-inf">通膨監控</span></div>
+          <div class="xs muted">原物料/PPI 領先 CPI 與 Core PCE，黏性通膨是最落後指標</div>
           <div id="ch-inf" class="chart-box"></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>G. 利率與信用利差：Fed・10Y 殖利率・實質利率・HY OAS</h3><span class="badge b-warn">緊縮再起</span></div>
-          <div class="xs muted">10Y 高掛 4.93%、實質利率 -0.20%；HY OAS 3.60% 尚無系統性金融危機</div>
+          <div class="row-between"><h3>G. 利率與信用利差：Fed・10Y 殖利率・實質利率・HY OAS</h3><span class="badge b-warn">利率＆信用</span></div>
+          <div class="xs muted">實質利率（Fed−CPI）與 10Y 殖利率決定長債與股市估值壓力</div>
           <div id="ch-rate" class="chart-box"></div>
         </div>
         <div class="card span-2">
-          <div class="row-between"><h3>H. 長波雙引擎：GDP 投資指標（名目−實質）・勞動生產力・企業實質盈利</h3><span class="badge b-warn">逼近長波切換</span></div>
-          <div class="xs muted">生產力 (+2.06%) 與企業實質盈利 (+14.8%) 撐住股市，但 GDP 投資指標連 3 季 &gt;3% (3.73%) 顯示貨幣效率惡化</div>
+          <div class="row-between"><h3>H. 長波雙引擎：GDP 投資指標（名目−實質）・勞動生產力・企業實質盈利</h3><span class="badge b-warn">生產力 vs. 通膨循環</span></div>
+          <div class="xs muted">GDP 投資指標連季 &gt;3% 代表通膨吃掉實質成長、貨幣效率惡化</div>
           <div id="ch-long" class="chart-box"></div>
         </div>
       </div>
@@ -336,41 +324,31 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section id="tab-taiwan" class="tab-panel hidden grid" style="gap:14px">
       <div class="grid g-2">
         <div class="card">
-          <div class="row-between"><h3>I. 2026 台灣國發會景氣對策信號月度分數</h3><span class="badge b-err">40 分・連 11 紅</span></div>
-          <div class="xs muted">全年橫盤 39–41 分高原鈍化；緊盯第二輪高基期紅燈何時斜率轉折跌向綠燈 (23–31)</div>
+          <div class="row-between"><h3 id="tw-ndc-title">I. 台灣國發會景氣對策信號（近 24 個月・全自動更新）</h3><span class="badge b-err" id="tw-ndc-badge">-</span></div>
+          <div class="xs muted" id="tw-ndc-sub">自動串接政府開放資料 6099；緊盯高基期紅燈何時斜率轉折跌向綠燈 (23–31)</div>
           <div id="ch-tw" class="chart-box"></div>
         </div>
-        <div class="card grid" style="gap:10px;align-content:start">
-          <h3>每月 7 號外貿快報＆11 月 PMI 存貨快篩</h3>
-          <div class="subcard xs">
-            <div class="row-between"><span class="muted">10 月海關出口 (11/09)</span><span class="badge b-ok">連 36 紅創高</span></div>
-            <div class="mono" style="font-size:17px;font-weight:800;margin:4px 0">$967.6 億 (+58.9% YoY)</div>
-            <div class="muted">對美 $329.3 億 (占 34.0%, +55.9%) ｜ 對中港 $204.4 億 (占 21.1%)</div>
-          </div>
-          <div class="subcard xs">
-            <div class="row-between"><span class="muted">10 月外銷訂單＆設備進口</span><span class="badge b-ok">AI 擴產火熱</span></div>
-            <div class="mono" style="font-size:17px;font-weight:800;margin:4px 0">訂單 $1,238.2 億 (+78.3%)</div>
-            <div class="muted">對美訂單 $496.4 億 ｜ 資本設備進口 $163.4 億（年增逾 100%）</div>
-          </div>
-          <div class="subcard xs">
-            <div class="row-between"><span class="muted">11 月製造業 PMI (12/01)</span><span class="badge b-warn">首見動能收斂</span></div>
-            <div class="mono" style="font-size:17px;font-weight:800;margin:4px 0">PMI 58.6% (-3.9pt)</div>
-            <div class="muted">新增訂單 56.6% (-6.6pt) − 客戶存貨 <strong style="color:var(--warn)">50.2%（連 3 月過高）</strong> = +6.4pt；NMI 未來 6 月展望轉緊縮 <strong style="color:var(--err)">47.0%</strong></div>
-          </div>
+        <div class="card">
+          <div class="row-between"><h3 id="tw-pmi-title">J. 台灣製造業 PMI vs. 非製造業 NMI（近 24 個月・全自動更新）</h3><span class="badge b-warn" id="tw-pmi-badge">-</span></div>
+          <div class="xs muted" id="tw-pmi-sub">自動串接政府開放資料 6100；50% 為榮枯分水嶺</div>
+          <div id="ch-tw-pmi" class="chart-box"></div>
         </div>
       </div>
+
+      <div class="grid g-3" id="tw-summary-cards"></div>
+
       <div class="card">
         <div class="row-between" style="margin-bottom:10px">
           <div>
-            <h3>照妖鏡 2：國發會 9 項燈號「實體基本面 vs. 金融／信心面」拆解</h3>
-            <div class="xs muted">10 月唯一扣分項為信心面（製造業營業氣候測驗點轉綠燈）；6 項實體基本面呈現 5 紅 1 黃紅。</div>
+            <h3>照妖鏡 2：國發會景氣構成項目「實體基本面 vs. 金融面」全自動拆解（資料集 6099）</h3>
+            <div class="xs muted">依國發會開放資料原始月數值自動計算年增率（YoY）；若最新月部分落後項目尚未公布，自動顯示最新已公布月份。</div>
           </div>
-          <span class="badge b-ok">實體基本面：未反轉</span>
+          <span class="badge b-ok">自動抓取 6099</span>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>分類</th><th>構成項目</th><th class="tr-r">2026-09</th><th class="tr-r">2026-10</th><th class="tr-r">月變動</th><th class="tr-r">10 月燈號</th></tr>
+              <tr><th>分類</th><th>構成項目</th><th>資料月份</th><th class="tr-r">前月 YoY</th><th class="tr-r">最新 YoY</th><th class="tr-r">月變動</th></tr>
             </thead>
             <tbody id="tw-body"></tbody>
           </table>
@@ -381,20 +359,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <!-- TAB 5: 2026-2027 AUDIT & 3 SCENARIOS -->
     <section id="tab-audit2027" class="tab-panel hidden grid" style="gap:14px">
       <div class="card">
-        <h3>2026/07 年中分享會論點 × 2026/12 實時硬數據核對（去迎合檢核）</h3>
+        <h3>2026/07 年中分享會論點 × 最新實時硬數據核對（去迎合檢核）</h3>
         <div class="table-wrap" style="margin-top:10px">
           <table>
             <thead>
-              <tr><th>7 月分享會核心論點</th><th>12 月最新官方硬數據</th><th>判定</th></tr>
+              <tr><th>2026/07 分享會核心論點</th><th>最新實時硬數據</th><th>判定</th></tr>
             </thead>
-            <tbody>
-              <tr><td><strong>就業典型榮景</strong>（ICSA 21.8 萬、JOLTS 755 萬、生產力 &gt;2%）</td><td class="mono xs">ICSA 18.9 萬新低、JOLTS 773.9 萬、時薪 3.12%、生產力 +2.06%</td><td><span class="badge b-ok">✅ 更強印證</span></td></tr>
-              <tr><td><strong>民間投資與耐久財升溫</strong>（榮景高峰未到）</td><td class="mono xs">Q3 民間投資 +8.54%、耐久財 +12.73%、進口 +26.43%</td><td><span class="badge b-ok">✅ 加速印證</span></td></tr>
-              <tr><td><strong>通膨高點已過、金髮少女經濟</strong>（6月 CPI MoM -0.4%）</td><td class="mono xs">10 月 PPI +12.79%、CPI +4.08%、Core PCE +3.26%、Fed 升息至 3.88%</td><td><span class="badge b-err">❌ 遭數據推翻</span></td></tr>
-              <tr><td><strong>美伊 60 天期限 8–9 月落底、原油不缺</strong></td><td class="mono xs">WTI 10 月衝破 $107.56、11 月下旬才回 $82.24；美股 9–11 月回檔 -4.4%</td><td><span class="badge b-warn">⚠️ 衝擊超預期</span></td></tr>
-              <tr><td><strong>2026H2 拉長美債 Duration</strong>（赤字見頂收斂）</td><td class="mono xs">10Y 殖利率由 4.75% 飆破 5.29%，現高掛 4.93%（重擊長債多單）</td><td><span class="badge b-err">❌ 嚴重逆風</span></td></tr>
-              <tr><td><strong>台灣 AI 單引擎爆發、聚焦美台贏者圈</strong></td><td class="mono xs">10 月出口 $967.6B (+58.9%) 創高；但 11 月 PMI 跌至 58.6%、客戶存貨連 3 月過高</td><td><span class="badge b-warn">✅實體 / 🟡先行</span></td></tr>
-            </tbody>
+            <tbody id="audit-body"></tbody>
           </table>
         </div>
       </div>
@@ -412,7 +383,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
         <div class="card">
           <div class="row-between"><h3>情境 C：真牛轉熊・衰退確認</h3><span class="badge b-err">機率 ~15% (未觸發)</span></div>
-          <p class="xs muted">至少 3 項共振：① ICSA 距低點 &gt;+15%（現 +5.05%）② PCE 二度陡降 &lt;1% ③ Core 通膨轉弱 ④ 台灣逼近綠燈。</p>
+          <p class="xs muted">至少 3 項共振：① ICSA 距低點 &gt;+15% ② PCE 二度陡降 &lt;1% ③ Core 通膨轉弱 ④ 台灣逼近綠燈。</p>
           <div class="subcard xs"><strong>配置行動：</strong>股票壓至 0–15%；債券 70% 正式大舉切換為長天期美國公債 (TLT/EDV)；黃金 15%。</div>
         </div>
       </div>
@@ -464,8 +435,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </section>
 
     <footer>
-      <span>資料來源：Federal Reserve Bank of St. Louis (FRED Live CSV 31 項)、台灣國發會、財政部統計處、經濟部統計處、中經院 PMI。</span>
-      <span>支援 iPhone / Android / 平板 / 電腦離線與線上瀏覽・可加入主畫面如 App 使用</span>
+      <span>全自動資料源：US FRED (31 項官方 CSV) ＋ 台灣政府資料開放平臺（國發會 6099 景氣指標與燈號、6100 臺灣 PMI/NMI）。</span>
+      <span>支援 iPhone / Android / 平板 / 電腦瀏覽・每週五自動同步更新</span>
     </footer>
   </div>
 
@@ -474,7 +445,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let currentRange = '5Y';
     let clipCovid = true;
 
-    // Theme init
     const savedTheme = localStorage.getItem('izaax_theme');
     if (savedTheme === 'light' || (!savedTheme && window.matchMedia('(prefers-color-scheme: light)').matches)) {
       document.documentElement.classList.add('light');
@@ -487,20 +457,59 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
 
     function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+    function lightBadgeCls(light) {
+      if (!light) return 'b-muted';
+      if (light.includes('紅') && !light.includes('黃')) return 'b-err';
+      if (light.includes('黃')) return 'b-warn';
+      return 'b-ok';
+    }
+    function lightTextColor(light) {
+      if (!light) return 'var(--fg)';
+      if (light.includes('紅') && !light.includes('黃')) return 'var(--err)';
+      if (light.includes('黃')) return 'var(--warn)';
+      return 'var(--ok)';
+    }
 
-    function renderOverview() {
+    function renderDynamic() {
       const L = DATA.us_latest, TW = DATA.tw;
-      document.getElementById('stamp').textContent = `FRED 更新：${DATA.generated_at} ｜ 台灣資料：${TW.as_of}`;
-      document.getElementById('h-sp500').textContent = L.SP500[1].toLocaleString();
-      document.getElementById('h-dgs10').textContent = L.DGS10[1].toFixed(2) + '%';
+      const ndc = TW.ndc_signal || {};
+      const pmi = TW.pmi_auto || {};
+      const expNtd = TW.customs_exports_ntd || {};
+      const extras = TW.ndc_leading_extras || {};
 
+      document.getElementById('stamp').textContent = `自動更新：${DATA.generated_at} ｜ 國發會燈號：${ndc.latest_month || '-'} ｜ 台灣 PMI：${pmi.latest_month || '-'}`;
+      document.getElementById('h-sp500').textContent = L.SP500 ? L.SP500[1].toLocaleString() : '-';
+      document.getElementById('h-dgs10').textContent = L.DGS10 ? L.DGS10[1].toFixed(2) + '%' : '-';
+
+      const twHdr = document.getElementById('h-tw');
+      document.getElementById('h-tw-lbl').textContent = `台灣燈號 (${ndc.latest_month || '-'})`;
+      twHdr.textContent = `${ndc.score ?? '-'}分・連${ndc.streak_months ?? '-'}${ndc.light ? ndc.light.replace('燈','') : ''}`;
+      twHdr.style.color = lightTextColor(ndc.light);
+
+      // Dynamic diagnosis badges & description
+      const icsaPct = L.ICSA_PCT_ABOVE_24M_LOW ? L.ICSA_PCT_ABOVE_24M_LOW[1] : 0;
+      const icsaOk = icsaPct < 15;
+      const cpiGtGdp = L.CPI_YOY && L.REAL_GDP_YOY && L.CPI_YOY[1] > L.REAL_GDP_YOY[1];
+      document.getElementById('diag-badges').innerHTML = `
+        <span class="badge b-warn">即時自動診斷</span>
+        <span class="badge ${cpiGtGdp ? 'b-err' : 'b-ok'}">長波檢核：CPI ${L.CPI_YOY[1]}% ${cpiGtGdp ? '>' : '<='} Real GDP ${L.REAL_GDP_YOY[1]}%</span>
+        <span class="badge ${icsaOk ? 'b-ok' : 'b-err'}">就業護城河：ICSA ${(L.ICSA[1]/1000).toFixed(1)}K (距低點 +${icsaPct}%)</span>
+      `;
+      document.getElementById('diag-desc').innerHTML = `
+        <strong style="color:var(--fg)">即時硬數據摘要：</strong>
+        美國初領失業金 <strong>${(L.ICSA[1]/1000).toFixed(1)}K</strong>（3M 均線 ${(L.ICSA_MA13[1]/1000).toFixed(1)}K，距 24M 低點 +${icsaPct}%）、JOLTS <strong>${(L.JTSJOL[1]/10).toFixed(1)} 萬</strong>、民間投資 <strong>+${L.REAL_INV_Q_YOY[1]}%</strong>、實質消費 <strong>+${L.REAL_PCE_M_YOY[1]}%</strong>（對比可支配所得 +${L.REAL_DPI_M_YOY[1]}%）；
+        通膨端 Core PCE <strong>${L.CORE_PCE_YOY[1]}%</strong>、PPI <strong>+${L.PPI_YOY[1]}%</strong>、Fed 利率 <strong>${L.FEDFUNDS[1]}%</strong>、10Y 殖利率 <strong>${L.DGS10[1]}%</strong>（實質利率 ${L.REAL_RATE[1]}%）；
+        台灣最新國發會燈號 <strong>${ndc.score} 分（${ndc.light}，連 ${ndc.streak_months} 個月）</strong>、台幣計價海關出口 <strong>+${expNtd.yoy_pct ?? '-'}% YoY</strong>、最新 PMI <strong>${pmi.mfg_pmi ?? '-'}%</strong>（NMI ${pmi.nmi ?? '-'}%）。
+      `;
+
+      // 6 KPI Cards
       const kpis = [
-        { t:'美國初領失業金 (ICSA)', v:`${(L.ICSA[1]/1000).toFixed(1)}K`, s:`3M均線 ${(L.ICSA_MA13[1]/1000).toFixed(1)}K｜距低點 +${L.ICSA_PCT_ABOVE_24M_LOW[1]}%｜JOLTS ${(L.JTSJOL[1]/100).toFixed(1)}M`, d:L.ICSA[0], cls:'b-ok', b:'🟢 創新低' },
-        { t:'美國實質消費 vs. 所得', v:`+${L.REAL_PCE_M_YOY[1]}% / +${L.REAL_DPI_M_YOY[1]}%`, s:`儲蓄率 ${L.PSAVERT[1]}%｜實質零售 +${L.REAL_RETAIL_YOY[1]}%｜連6月透支`, d:L.REAL_PCE_M_YOY[0], cls:'b-warn', b:'🟡 透支儲蓄' },
-        { t:'美國實質 GDP & 民間投資', v:`+${L.REAL_GDP_YOY[1]}% / +${L.REAL_INV_Q_YOY[1]}%`, s:`企業實質盈利 +${L.REAL_PROF_YOY[1]}%｜勞動生產力 +${L.PROD_YOY[1]}%`, d:L.REAL_GDP_YOY[0], cls:'b-ok', b:'🟢 無衰退' },
-        { t:'通膨傳導鏈 & 二次升息', v:`Core PCE ${L.CORE_PCE_YOY[1]}%｜CPI ${L.CPI_YOY[1]}%`, s:`PPI +${L.PPI_YOY[1]}%｜Fed ${L.FEDFUNDS[1]}%｜實質利率 ${L.REAL_RATE[1]}%`, d:L.CPI_YOY[0], cls:'b-err', b:'🔴 二次升息' },
-        { t:'台灣國發會景氣對策信號', v:`${TW.ndc_signal.score} 分（${TW.ndc_signal.light}）`, s:`連 ${TW.ndc_signal.consecutive_red_months} 紅寫紀錄｜實體面 5 紅 1 黃紅｜信心↓1分`, d:TW.ndc_signal.latest_month, cls:'b-warn', b:'🟡 高原鈍化' },
-        { t:'台灣外貿快報 & 11 月 PMI', v:`出口 $${TW.mof_trade.exports_usd_bn}B (+${TW.mof_trade.exports_yoy_pct}%)`, s:`PMI ${TW.pmi.mfg_pmi}% (-3.9)｜客戶存貨 ${TW.pmi.customer_inventories}% 連3月過高`, d:TW.pmi.published_date, cls:'b-warn', b:'🟡 PMI 降溫' }
+        { t:'美國初領失業金 (ICSA)', v:`${(L.ICSA[1]/1000).toFixed(1)}K`, s:`3M均線 ${(L.ICSA_MA13[1]/1000).toFixed(1)}K｜距低點 +${icsaPct}%｜JOLTS ${(L.JTSJOL[1]/10).toFixed(1)}萬`, d:L.ICSA[0], cls:icsaOk?'b-ok':'b-err', b:icsaOk?'🟢 護城河穩固':'🔴 反轉警戒' },
+        { t:'美國實質消費 vs. 所得', v:`+${L.REAL_PCE_M_YOY[1]}% / +${L.REAL_DPI_M_YOY[1]}%`, s:`儲蓄率 ${L.PSAVERT[1]}%｜實質零售 +${L.REAL_RETAIL_YOY[1]}%`, d:L.REAL_PCE_M_YOY[0], cls:L.REAL_PCE_M_YOY[1]>L.REAL_DPI_M_YOY[1]?'b-warn':'b-ok', b:L.REAL_PCE_M_YOY[1]>L.REAL_DPI_M_YOY[1]?'🟡 消費>所得':'🟢 所得健康' },
+        { t:'美國實質 GDP & 民間投資', v:`+${L.REAL_GDP_YOY[1]}% / +${L.REAL_INV_Q_YOY[1]}%`, s:`企業實質盈利 +${L.REAL_PROF_YOY[1]}%｜勞動生產力 +${L.PROD_YOY[1]}%`, d:L.REAL_GDP_YOY[0], cls:L.REAL_INV_Q_YOY[1]>=0?'b-ok':'b-warn', b:L.REAL_INV_Q_YOY[1]>=0?'🟢 無衰退':'🟡 投資轉弱' },
+        { t:'通膨傳導鏈 & 實質利率', v:`Core PCE ${L.CORE_PCE_YOY[1]}%｜CPI ${L.CPI_YOY[1]}%`, s:`PPI +${L.PPI_YOY[1]}%｜Fed ${L.FEDFUNDS[1]}%｜實質利率 ${L.REAL_RATE[1]}%`, d:L.CPI_YOY[0], cls:L.CORE_PCE_YOY[1]>=3.0?'b-err':'b-warn', b:L.REAL_RATE[1]<0?'🔴 負實質利率':'🟡 緊盯通膨' },
+        { t:'台灣國發會景氣對策信號', v:`${ndc.score} 分（${ndc.light}）`, s:`連 ${ndc.streak_months} 月｜領先 ${ndc.leading_index_no_trend} (${ndc.leading_mom_pct>=0?'+':''}${ndc.leading_mom_pct}%)`, d:ndc.latest_month, cls:lightBadgeCls(ndc.light), b:`${ndc.light} (${ndc.score>=38?'高基期':'常態'})` },
+        { t:'台灣海關出口 & 製造業 PMI', v:`出口 +${expNtd.yoy_pct ?? '-'}%｜PMI ${pmi.mfg_pmi ?? '-'}%`, s:`台幣出口 ${expNtd.ntd_bn ?? '-'}B｜PMI 月變 ${pmi.mfg_pmi_mom>=0?'+':''}${pmi.mfg_pmi_mom}｜NMI ${pmi.nmi}%`, d:pmi.latest_month || expNtd.month, cls:(pmi.mfg_pmi>=50 && pmi.mfg_pmi_mom<0)?'b-warn':(pmi.mfg_pmi>=50?'b-ok':'b-err'), b:pmi.mfg_pmi>=50?(pmi.mfg_pmi_mom<0?'🟡 擴張放緩':'🟢 擴張加速'):'🔴 跌破榮枯線' }
       ];
       document.getElementById('kpi-grid').innerHTML = kpis.map(k => `
         <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:6px">
@@ -512,30 +521,93 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       `).join('');
 
+      // 5-Mirror Scorecard
       const rows = [
-        ['1. 美國初領失業金 & JOLTS', `ICSA 189K (+5.05%)｜JOLTS 773.9 萬`, 'b-ok', '🟢 安全', '未觸發 3M MA 反轉 +15% 警戒，榮景護城河仍穩固。'],
-        ['2. 美國 GDP 兩階段＆儲蓄車房', `投資 +8.54%｜PCE +2.50% vs 所得 +1.61%｜車銷連4月降`, 'b-warn', '🟡 警戒', '無衰退斷裂，但消費連 6 月透支所得、儲蓄率 4.1%、高利率開始壓抑汽車與房市。'],
-        ['3. 美國進口額 & 原油雙面諜', `商品進口 +26.43%｜WTI 10月 $107.6 → 11月 $82.2`, 'b-warn', '🟡 警戒', '進口維持強勁，但百元油價已衝擊 10 月 PPI，須防油價再返百元排擠消費進口。'],
-        ['4. 通膨傳導・貨幣效率・股債開關', `Core PCE 3.26%｜GDP投資指標 3.73%｜Fed 3.88%｜10Y 4.93%`, 'b-err', '🔴 過熱', '實質利率轉負且二次升息已啟動，長天期美債風險極高，嚴格停泊 5Y 以下短債。'],
-        ['5. 台灣實體基本面 & PMI 存貨', `連 11 紅 (40分)｜出口 +58.9%｜PMI 58.6% / 客戶存貨 50.2%`, 'b-warn', '🟡 高原鈍化', '實體面 5 紅 1 黃紅極強，但分數橫盤且 11 月訂單驟降 6.6pt、NMI 展望轉緊縮 47.0%。']
+        ['1. 美國初領失業金 & JOLTS', `ICSA ${(L.ICSA[1]/1000).toFixed(1)}K (+${icsaPct}%)｜JOLTS ${(L.JTSJOL[1]/10).toFixed(1)} 萬`, icsaOk?'b-ok':'b-err', icsaOk?'🟢 安全':'🔴 警戒', icsaOk?'未觸發 3M MA 反轉 +15% 警戒，榮景護城河仍穩固。':'3M MA 顯著墊高，已觸發榮景末段警戒！'],
+        ['2. 美國 GDP 兩階段＆儲蓄車房', `投資 +${L.REAL_INV_Q_YOY[1]}%｜PCE +${L.REAL_PCE_M_YOY[1]}% vs 所得 +${L.REAL_DPI_M_YOY[1]}%｜儲蓄 ${L.PSAVERT[1]}%`, L.REAL_PCE_M_YOY[1]>L.REAL_DPI_M_YOY[1]?'b-warn':'b-ok', L.REAL_PCE_M_YOY[1]>L.REAL_DPI_M_YOY[1]?'🟡 警戒':'🟢 健康', '無衰退斷裂，惟消費增速高於所得（透支儲蓄）且車市、房市受高利率壓抑。'],
+        ['3. 美國進口額 & 原油雙面諜', `商品進口 +${L.IMP_YOY[1]}%｜WTI $${L.WTI[1]}`, L.WTI[1]>=95?'b-err':(L.WTI[1]>=80?'b-warn':'b-ok'), L.WTI[1]>=95?'🔴 排擠警戒':(L.WTI[1]>=80?'🟡 留意油價':'🟢 油價溫和'), '美國總進口強勁擴張；須持續留意 WTI 是否再度突破 $100 排擠消費品進口。'],
+        ['4. 通膨傳導・貨幣效率・股債開關', `Core PCE ${L.CORE_PCE_YOY[1]}%｜GDP投資指標 ${L.GDP_INV_IND[1]}%｜Fed ${L.FEDFUNDS[1]}%｜10Y ${L.DGS10[1]}%`, L.REAL_RATE[1]<0?'b-err':'b-warn', L.REAL_RATE[1]<0?'🔴 過熱避長債':'🟡 關注通膨', '實質利率轉負且通膨偏高，長天期美債風險極高，債券部位嚴格停泊 5Y 以下短債。'],
+        ['5. 台灣實體基本面 & PMI (自動)', `燈號 ${ndc.score}分(${ndc.light})｜出口 +${expNtd.yoy_pct ?? '-'}%｜PMI ${pmi.mfg_pmi ?? '-'}% (${pmi.mfg_pmi_mom>=0?'+':''}${pmi.mfg_pmi_mom})`, (ndc.score>=38 && pmi.mfg_pmi_mom<0)?'b-warn':(ndc.score<=31?'b-err':'b-ok'), ndc.score>=38?'🟡 高基期鈍化':(ndc.score<=31?'🔴 逼近綠燈':'🟢 穩健擴張'), '實體面出口與設備進口極強，但須防連紅高基期斜率走平與 PMI 擴張速度放緩。']
       ];
-      document.getElementById('score-body').innerHTML = rows.map(r => `
-        <tr><td><strong>${r[0]}</strong></td><td class="mono xs">${r[1]}</td><td><span class="badge ${r[2]}">${r[3]}</span></td><td class="xs muted">${r[4]}</td></tr>
-      `).join('');
+      const nOk = rows.filter(r => r[2]==='b-ok').length, nW = rows.filter(r => r[2]==='b-warn').length, nE = rows.filter(r => r[2]==='b-err').length;
+      document.getElementById('score-badges').innerHTML = `<span class="badge b-ok">${nOk} 安全</span><span class="badge b-warn">${nW} 警戒</span><span class="badge b-err">${nE} 過熱/紅燈</span>`;
+      document.getElementById('score-body').innerHTML = rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td class="mono xs">${r[1]}</td><td><span class="badge ${r[2]}">${r[3]}</span></td><td class="xs muted">${r[4]}</td></tr>`).join('');
 
-      document.getElementById('tw-body').innerHTML = TW.ndc_signal.components.map(c => {
+      // Bond Switch Cards
+      const sumMagic = +(L.REAL_GDP_YOY[1] + L.CORE_CPI_YOY[1]).toFixed(2);
+      document.getElementById('bond-switch-cards').innerHTML = `
+        <div class="subcard xs">
+          <div class="row-between"><strong>① 經典 3% + 2% 靜態檢核</strong><span class="badge ${sumMagic>5?'b-warn':'b-err'}">${sumMagic>5?'合計>5%':'合計<5%'}</span></div>
+          <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">GDP ${L.REAL_GDP_YOY[1]}% + Core CPI ${L.CORE_CPI_YOY[1]}% = ${sumMagic}%</div>
+          <div class="muted">2016–19 榮景 GDP 僅 2.1%–2.3% 卻大漲 +85%，不可單靠 3% 固定線提早清倉。</div>
+        </div>
+        <div class="subcard xs">
+          <div class="row-between"><strong>② 利率與實質利率檢核</strong><span class="badge ${L.REAL_RATE[1]<0?'b-err':'b-warn'}">${L.REAL_RATE[1]<0?'長債逆風':'緊盯Fed'}</span></div>
+          <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">Fed ${L.FEDFUNDS[1]}% ｜ 10Y ${L.DGS10[1]}% ｜ 實質 ${L.REAL_RATE[1]}%</div>
+          <div class="muted">Core PCE ${L.CORE_PCE_YOY[1]}% 偏高壓抑降息空間；長天期美債仍面臨殖利率高檔震盪風險。</div>
+        </div>
+        <div class="subcard xs">
+          <div class="row-between"><strong>③ v2.0 共振防呆結論</strong><span class="badge ${icsaOk?'b-ok':'b-err'}">${icsaOk?'未達換長債點':'進入切換區'}</span></div>
+          <div class="mono" style="font-size:14px;font-weight:800;margin:6px 0">${icsaOk?'短債守息・靜待失業金與消費反轉':'分批啟動長債切換'}</div>
+          <div class="muted">須同時滿足「ICSA 3M MA 反轉 +15%」且「核心通膨轉弱或消費二度陡降」，才切長天期美債。</div>
+        </div>
+      `;
+
+      // Taiwan Tab headers & summary cards
+      const twBadge = document.getElementById('tw-ndc-badge');
+      twBadge.textContent = `${ndc.score} 分・連 ${ndc.streak_months} ${ndc.light ? ndc.light.replace('燈','') : ''} (${ndc.latest_month})`;
+      twBadge.className = 'badge ' + lightBadgeCls(ndc.light);
+      document.getElementById('tw-ndc-sub').textContent = `自動串接政府開放資料 6099；領先指標不含趨勢 ${ndc.leading_index_no_trend} (${ndc.leading_mom_pct>=0?'+':''}${ndc.leading_mom_pct}%)、同時指標 ${ndc.coincident_index_no_trend} (${ndc.coincident_mom_pct>=0?'+':''}${ndc.coincident_mom_pct}%)`;
+
+      const pmiBadge = document.getElementById('tw-pmi-badge');
+      pmiBadge.textContent = `PMI ${pmi.mfg_pmi}% (${pmi.mfg_pmi_mom>=0?'+':''}${pmi.mfg_pmi_mom}) ｜ NMI ${pmi.nmi}%`;
+      pmiBadge.className = 'badge ' + (pmi.mfg_pmi>=50 ? (pmi.mfg_pmi_mom<0 ? 'b-warn' : 'b-ok') : 'b-err');
+
+      const mref = TW.manual_ref || {};
+      const semi = extras.semi_equip_import || {};
+      const ordD = extras.export_orders_diffusion || {};
+      document.getElementById('tw-summary-cards').innerHTML = `
+        <div class="card xs">
+          <div class="row-between"><span class="muted">海關出口值（自動 6099）</span><span class="badge b-ok">${expNtd.month || '-'}</span></div>
+          <div class="mono" style="font-size:18px;font-weight:800;margin:5px 0">NT$ ${expNtd.ntd_bn ?? '-'} 十億 (+${expNtd.yoy_pct ?? '-'}%)</div>
+          <div class="muted">${mref.mof_trade ? `美元參考 (${mref.mof_trade.latest_month})：$${mref.mof_trade.exports_usd_bn}B，對美占 ${mref.mof_trade.us_share_pct}%` : '依國發會開放資料自動計算台幣年增率'}</div>
+        </div>
+        <div class="card xs">
+          <div class="row-between"><span class="muted">半導體設備進口 & 外銷訂單動向（自動 6099）</span><span class="badge b-ok">${semi.month || '-'}</span></div>
+          <div class="mono" style="font-size:18px;font-weight:800;margin:5px 0">設備 +${semi.yoy_pct ?? '-'}% ｜ 訂單動向 ${ordD.val ?? '-'}</div>
+          <div class="muted">名目半導體設備進口 NT$${semi.ntd_bn ?? '-'} 十億（訂單動向 &gt;50 表預期擴張，前月 ${ordD.prev ?? '-'}）</div>
+        </div>
+        <div class="card xs">
+          <div class="row-between"><span class="muted">台灣 PMI / NMI（自動 6100）</span><span class="badge ${pmi.mfg_pmi>=50?'b-warn':'b-err'}">${pmi.latest_month || '-'}</span></div>
+          <div class="mono" style="font-size:18px;font-weight:800;margin:5px 0">PMI ${pmi.mfg_pmi ?? '-'}% ｜ NMI ${pmi.nmi ?? '-'}%</div>
+          <div class="muted">${mref.pmi_notes ? `細項參考 (${mref.pmi_notes.latest_month})：客戶存貨 ${mref.pmi_notes.customer_inventories}%、NMI 未來6月展望 ${mref.pmi_notes.nmi_future_6m}%` : '每月 1 號公布後自動同步'}</div>
+        </div>
+      `;
+
+      // Taiwan auto components table
+      const comps = TW.ndc_components_auto || [];
+      document.getElementById('tw-body').innerHTML = comps.map(c => {
         const diff = +(c.curr - c.prev).toFixed(2);
-        const lCls = c.light.includes('紅燈') && !c.light.includes('黃') ? 'b-err' : (c.light.includes('黃紅') ? 'b-warn' : 'b-ok');
-        const gCls = c.group === '實體基本面' ? 'b-ok' : (c.group === '金融面' ? 'b-muted' : 'b-warn');
+        const gCls = c.group === '實體基本面' ? 'b-ok' : 'b-muted';
         return `<tr>
           <td><span class="badge ${gCls}">${c.group}</span></td>
           <td><strong>${c.name}</strong></td>
-          <td class="tr-r mono muted">${c.prev}${c.unit}</td>
-          <td class="tr-r mono"><strong>${c.curr}${c.unit}</strong></td>
-          <td class="tr-r mono" style="color:${diff>=0?'var(--ok)':'var(--warn)'}">${diff>0?'+':''}${diff}${c.unit==='點'?'點':'pt'}</td>
-          <td class="tr-r"><span class="badge ${lCls}">${c.light}</span></td>
+          <td class="mono xs muted">${c.month}</td>
+          <td class="tr-r mono muted">${c.prev>0?'+':''}${c.prev}%</td>
+          <td class="tr-r mono"><strong>${c.curr>0?'+':''}${c.curr}%</strong></td>
+          <td class="tr-r mono" style="color:${diff>=0?'var(--ok)':'var(--warn)'}">${diff>0?'+':''}${diff}pt</td>
         </tr>`;
       }).join('');
+
+      // Audit table
+      document.getElementById('audit-body').innerHTML = [
+        ['就業典型榮景（ICSA 21.8 萬、JOLTS 755 萬、生產力 >2%）', `ICSA ${(L.ICSA[1]/1000).toFixed(1)}K、JOLTS ${(L.JTSJOL[1]/10).toFixed(1)}萬、時薪 ${L.WAGE_YOY[1]}%、生產力 +${L.PROD_YOY[1]}%`, 'b-ok', '✅ 更強印證'],
+        ['民間投資與耐久財升溫（榮景高峰未到）', `民間投資 +${L.REAL_INV_Q_YOY[1]}%、耐久財 +${L.DGORDER_YOY[1]}%、進口 +${L.IMP_YOY[1]}%`, 'b-ok', '✅ 加速印證'],
+        ['通膨高點已過、金髮少女經濟（6月 CPI MoM -0.4%）', `PPI +${L.PPI_YOY[1]}%、CPI +${L.CPI_YOY[1]}%、Core PCE +${L.CORE_PCE_YOY[1]}%、Fed ${L.FEDFUNDS[1]}%`, 'b-err', '❌ 遭數據推翻'],
+        ['美伊 60 天期限 8–9 月落底、原油不缺', `WTI 10 月衝破 $107.56，最新 $${L.WTI[1]}`, 'b-warn', '⚠️ 衝擊超預期'],
+        ['2026H2 拉長美債 Duration（赤字見頂收斂）', `10Y 殖利率由 4.75% 飆破 5.29%，最新 ${L.DGS10[1]}%`, 'b-err', '❌ 嚴重逆風'],
+        ['台灣 AI 單引擎爆發、聚焦美台贏者圈', `國發會 ${ndc.score} 分(${ndc.light})、台幣出口 +${expNtd.yoy_pct ?? '-'}%、PMI ${pmi.mfg_pmi ?? '-'}%`, 'b-warn', '✅實體 / 🟡先行']
+      ].map(r => `<tr><td><strong>${r[0]}</strong></td><td class="mono xs">${r[1]}</td><td><span class="badge ${r[2]}">${r[3]}</span></td></tr>`).join('');
     }
 
     function sliceRange(dates, seriesArr) {
@@ -547,7 +619,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function drawChart(id, dates, seriesCfg, opts = {}) {
       const el = document.getElementById(id);
-      if (!el) return;
+      if (!el || !dates || !dates.length) return;
       const sl = opts.noSlice ? { dates, series: seriesCfg } : sliceRange(dates, seriesCfg);
       const D = sl.dates, S = sl.series;
       const W = 620, H = opts.h || 255, pL = 48, pR = opts.dual ? 48 : 18, pT = 18, pB = 34;
@@ -700,17 +772,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         { n:'企業實質盈利 (右軸)', sh:'實質盈利', values:DATA.q.v.REAL_PROF_YOY, col:'--c6', axis:'R', cMin:-10, cMax:20, fmt:v=>v+'%', dash:true }
       ], { dual:true, h:245, fL:v=>v.toFixed(1)+'%', fR:v=>v.toFixed(0)+'%', refs:[{val:3,col:'--warn',lbl:'通膨壓成長警戒 (3%)'}] });
 
-      const th = DATA.tw.ndc_signal.history_2026;
-      drawChart('ch-tw', th.map(x=>x[0]), [
-        { n:'國發會景氣對策信號分數', sh:'分數', values:th.map(x=>x[1]), col:'--err', fmt:v=>v+'分', w:2.8 }
-      ], { noSlice:true, noClip:true, yMin:20, yMax:45, fL:v=>v.toFixed(0), refs:[{val:38,col:'--err',lbl:'38 紅燈'},{val:32,col:'--warn',lbl:'32 黃紅燈'},{val:23,col:'--ok',lbl:'23 綠燈警戒'}] });
+      const th = (DATA.tw.ndc_signal && DATA.tw.ndc_signal.history) || [];
+      if (th.length) {
+        drawChart('ch-tw', th.map(x=>x[0]), [
+          { n:'國發會景氣對策信號分數', sh:'分數', values:th.map(x=>x[1]), col:'--err', fmt:v=>v+'分', w:2.6 }
+        ], { noSlice:true, noClip:true, yMin:16, yMax:45, fL:v=>v.toFixed(0), refs:[{val:38,col:'--err',lbl:'38 紅燈'},{val:32,col:'--warn',lbl:'32 黃紅燈'},{val:23,col:'--ok',lbl:'23 綠燈警戒'}] });
+      }
+
+      const pa = DATA.tw.pmi_auto || {};
+      if (pa.history_dates && pa.history_dates.length) {
+        drawChart('ch-tw-pmi', pa.history_dates, [
+          { n:'台灣製造業 PMI', sh:'PMI', values:pa.history_pmi, col:'--c1', fmt:v=>v+'%', w:2.4 },
+          { n:'台灣非製造業 NMI', sh:'NMI', values:pa.history_nmi, col:'--c2', fmt:v=>v+'%', dash:true }
+        ], { noSlice:true, noClip:true, yMin:44, yMax:66, fL:v=>v.toFixed(0)+'%', refs:[{val:50,col:'--warn',lbl:'50% 榮枯線'}] });
+      }
     }
 
     const STAGES = {
       recovery:{ t:'① 復甦期', min:70, mid:90, max:100, b:'賣長債換股；僅留現金/高收債', tag:'重壓股市', cls:'b-ok', g:5, p:'將衰退期長債獲利分批換回台美股 ETF，買在高通膨高峰已過處。', s:['非必需消費','科技','房地產','通訊服務','金融'] },
       growth:{ t:'② 成長期', min:70, mid:85, max:95, b:'限 5Y 以下短債或信用債；避長債', tag:'抱股避長債', cls:'b-ok', g:5, p:'確認消費未斷裂後逢換檔急殺加碼；強勢生產力下降息有限，長債風險偏高。', s:['金融','醫療','科技','必需消費','公用事業/房地產(弱轉強)'] },
       boom1:{ t:'③-1 榮景第 1 年', min:50, mid:70, max:90, b:'5Y 以下短債／現金（美債非買點）', tag:'持股中樞 70%', cls:'b-ok', g:5, p:'參與主升段並啟動階梯持股紀律，嚴禁開槓桿。', s:['科技','通訊服務','金融','工業'] },
-      boom2:{ t:'③-2 榮景第 2 年 (目前參考)', min:30, mid:50, max:70, b:'5Y 以下短債 (SGOV/SHY) 吃息，嚴避長債', tag:'中樞 50%・防二次升息', cls:'b-warn', g:10, p:'就業火熱但通膨反撲、Fed 二次升息、消費連 6 月透支所得。維持 30–70% 階梯持股，其餘停泊短債＋10% 黃金，待失業金與消費反轉再切長債。', s:['科技/通訊(前後皆強)','能源/原物料(通膨受惠)','金融','工業/公用事業'] },
+      boom2:{ t:'③-2 榮景第 2 年 (目前參考)', min:30, mid:50, max:70, b:'5Y 以下短債 (SGOV/SHY) 吃息，嚴避長債', tag:'中樞 50%・防二次升息', cls:'b-warn', g:10, p:'就業火熱但通膨反撲、Fed 二次升息、消費透支所得。維持 30–70% 階梯持股，其餘停泊短債＋10% 黃金，待失業金與消費反轉再切長債。', s:['科技/通訊(前後皆強)','能源/原物料(通膨受惠)','金融','工業/公用事業'] },
       boom3:{ t:'③-3 榮景第 3 年', min:10, mid:30, max:50, b:'短債為主；待核心通膨轉弱分批建長債', tag:'中樞 30%・積極鎖利', cls:'b-warn', g:10, p:'末升段 EPS 最美但暗藏低本益比陷阱，不貪魚尾，積極鎖利。', s:['必需消費','醫療保健','公用事業','黃金/短債'] },
       boom4:{ t:'③-4 榮景第 4 年末段', min:0, mid:15, max:30, b:'大舉轉進長天期美國公債 (TLT/EDV)', tag:'中樞 15%・切換長債', cls:'b-err', g:15, p:'失業金反轉＋台灣逼近綠燈時將持股壓至 0–30%，主力轉長債防範大空頭。', s:['長天期美國公債','黃金(長多避險)','美元短債'] },
       recession:{ t:'④ 衰退期', min:0, mid:10, max:25, b:'主力重壓長天期美債賺價差＋匯差', tag:'重壓長債・等落底3指標', cls:'b-err', g:15, p:'抱緊長債與黃金；待民間投資止穩＋實質零售回升＋ISM 跌近 40 反彈再換股。', s:['長天期美國公債','黃金','觀察超跌科技ETF'] }
@@ -760,7 +842,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById('calc-cap').addEventListener('input', () => updateCalc(false));
     document.getElementById('calc-slider').addEventListener('input', () => updateCalc(false));
 
-    renderOverview();
+    renderDynamic();
     renderAllCharts();
     updateCalc(true);
   </script>
@@ -776,7 +858,7 @@ def main():
     out_file = os.path.join(WEB_DIR, "index.html")
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"Built universal zero-CDN web dashboard -> {out_file} ({len(html):,} bytes)")
+    print(f"Built v2.2 dual US+Taiwan auto web dashboard -> {out_file} ({len(html):,} bytes)")
 
 
 if __name__ == "__main__":
