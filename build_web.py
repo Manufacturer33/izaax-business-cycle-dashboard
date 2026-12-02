@@ -80,11 +80,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <meta name="apple-mobile-web-app-title" content="景氣循環儀錶板" />
   <title>景氣循環儀錶板｜IZAAX 美台總經硬數據全自動監控</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='f1'%20x1='0'%20y1='1'%20x2='1'%20y2='0'%3E%3Cstop%20offset='0%25'%20stop-color='%230284c7'/%3E%3Cstop%20offset='100%25'%20stop-color='%23059669'/%3E%3C/linearGradient%3E%3ClinearGradient%20id='f2'%20x1='1'%20y1='0'%20x2='0'%20y2='1'%3E%3Cstop%20offset='0%25'%20stop-color='%23f59e0b'/%3E%3Cstop%20offset='100%25'%20stop-color='%23e11d48'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20x='1.5'%20y='1.5'%20width='61'%20height='61'%20rx='16'%20fill='%23fff'%20stroke='%23cbd5e1'%20stroke-width='2'/%3E%3Cpath%20d='M14%2035A18%2018%200%200%201%2044%2017'%20fill='none'%20stroke='url(%23f1)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Cpath%20d='M50%2029A18%2018%200%200%201%2020%2047'%20fill='none'%20stroke='url(%23f2)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='5.8'%20fill='%230f172a'/%3E%3C/svg%3E" />    
-  ...svg%3E" />
   <style>
     :root {
   :root {
-      --bg: #0b0f17;
       --card: #121826;
       --card2: #0f1522;
       --border: #243047;
