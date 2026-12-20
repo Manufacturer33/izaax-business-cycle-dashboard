@@ -62,6 +62,28 @@ def curl_bytes(url: str, timeout: int = 25) -> bytes:
 
 
 def fetch_fred_csv(series_id: str, timeout: int = 20):
+    api_key = os.environ.get("FRED_API_KEY", "").strip()
+    if api_key:
+        url = (
+            f"https://api.stlouisfed.org/fred/series/observations"
+            f"?series_id={series_id}&observation_start=2015-01-01"
+            f"&api_key={api_key}&file_type=json"
+        )
+        data = json.loads(curl_bytes(url, timeout=timeout).decode("utf-8"))
+        rows = []
+        for obs in data.get("observations", []):
+            dt = obs.get("date", "").strip()
+            val = obs.get("value", "").strip()
+            if not val or val == ".":
+                continue
+            try:
+                rows.append((dt, float(val)))
+            except ValueError:
+                continue
+        if not rows:
+            raise ValueError(f"Empty API observations for {series_id}")
+        return series_id, rows
+
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd=2015-01-01"
     text = curl_bytes(url, timeout=timeout).decode("utf-8")
     rows = []
@@ -445,9 +467,31 @@ def main():
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     out_path = os.path.join(base_dir, "macro_data.json")
+    prev = {}
+    if os.path.exists(out_path):
+        try:
+            prev = json.load(open(out_path, encoding="utf-8"))
+        except Exception:
+            prev = {}
+
+    if not out["tw_live"].get("ndc_signal") and prev.get("tw_live", {}).get("ndc_signal"):
+        out["tw_live"] = prev["tw_live"]
+
+    # Safety guard: NEVER wipe valid US data if FRED fails (e.g. HTTP 403 / outage)
+    if len(raw) < 20:
+        if prev.get("latest", {}).get("ICSA"):
+            print(f"\nWARN: Only {len(raw)}/{len(FRED_SERIES)} US FRED series fetched; preserving previous US data!")
+            out["latest"] = prev["latest"]
+            out["series"] = prev["series"]
+        else:
+            raise SystemExit(
+                f"ABORT: Only {len(raw)}/{len(FRED_SERIES)} US FRED series fetched and no valid cached data exists. "
+                "Please configure FRED_API_KEY in GitHub Secrets."
+            )
+
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
-    print(f"\nSaved 31 US FRED + Taiwan NDC 6099/6100 live dataset -> {out_path}")
+    print(f"\nSaved {len(raw)} US FRED + Taiwan NDC 6099/6100 live dataset -> {out_path}")
 
 
 if __name__ == "__main__":
