@@ -18,6 +18,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Fetch latest 31 FRED series & rebuild index.html
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           python3 fetch_macro_data.py
           python3 build_web.py
