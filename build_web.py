@@ -52,10 +52,15 @@ def pack_payload():
         dates = sorted({dt for m in trimmed.values() for dt in m.keys()})
         return {"d": dates, "v": {k: [trimmed[k].get(dt, None) for dt in dates] for k in keys}}
 
+    def fmt_q(dt):
+        return f"{dt[:4]} Q{(int(dt[5:7]) - 1) // 3 + 1}"
+
+    q_set, m_set = set(q_keys), set(m_keys)
     lat = {}
     for k, v in us["latest"].items():
         if isinstance(v, list) and len(v) == 2:
-            lat[k] = [v[0], round(v[1], 2)]
+            dt = fmt_q(v[0]) if k in q_set else (v[0][:7] if k in m_set else v[0])
+            lat[k] = [dt, round(v[1], 2)]
         elif isinstance(v, float):
             lat[k] = round(v, 2)
         else:
@@ -79,7 +84,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="景氣循環儀錶板" />
   <title>景氣循環儀錶板｜IZAAX 美台總經硬數據全自動監控</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='f1'%20x1='0'%20y1='1'%20x2='1'%20y2='0'%3E%3Cstop%20offset='0%25'%20stop-color='%230284c7'/%3E%3Cstop%20offset='100%25'%20stop-color='%23059669'/%3E%3C/linearGradient%3E%3ClinearGradient%20id='f2'%20x1='1'%20y1='0'%20x2='0'%20y2='1'%3E%3Cstop%20offset='0%25'%20stop-color='%23f59e0b'/%3E%3Cstop%20offset='100%25'%20stop-color='%23e11d48'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20x='1.5'%20y='1.5'%20width='61'%20height='61'%20rx='16'%20fill='%23fff'%20stroke='%23cbd5e1'%20stroke-width='2'/%3E%3Cpath%20d='M14%2035A18%2018%200%200%201%2044%2017'%20fill='none'%20stroke='url(%23f1)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Cpath%20d='M50%2029A18%2018%200%200%201%2020%2047'%20fill='none'%20stroke='url(%23f2)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='5.8'%20fill='%230f172a'/%3E%3C/svg%3E" />    
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='f1'%20x1='0'%20y1='1'%20x2='1'%20y2='0'%3E%3Cstop%20offset='0%25'%20stop-color='%230284c7'/%3E%3Cstop%20offset='100%25'%20stop-color='%23059669'/%3E%3C/linearGradient%3E%3ClinearGradient%20id='f2'%20x1='1'%20y1='0'%20x2='0'%20y2='1'%3E%3Cstop%20offset='0%25'%20stop-color='%23f59e0b'/%3E%3Cstop%20offset='100%25'%20stop-color='%23e11d48'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20x='1.5'%20y='1.5'%20width='61'%20height='61'%20rx='16'%20fill='%23fff'%20stroke='%23cbd5e1'%20stroke-width='2'/%3E%3Cpath%20d='M14%2035A18%2018%200%200%201%2044%2017'%20fill='none'%20stroke='url(%23f1)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Cpath%20d='M50%2029A18%2018%200%200%201%2020%2047'%20fill='none'%20stroke='url(%23f2)'%20stroke-width='8'%20stroke-linecap='round'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='5.8'%20fill='%230f172a'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #0b0f17;
@@ -669,9 +674,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         refs += `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W-pR}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="1.3" stroke-dasharray="5 4"/>`;
         refs += `<text x="${W-pR-4}" y="${(y-5).toFixed(1)}" text-anchor="end" fill="${col}" font-size="12" font-weight="600">${r.lbl}</text>`;
       });
+      const isQ = (id === 'ch-gdp' || id === 'ch-long');
+      const fmtLbl = d => isQ ? (d.slice(0,4) + ' Q' + (Math.floor((+d.slice(5,7)-1)/3)+1)) : d;
       const step = Math.max(1, Math.floor((D.length - 1) / 5));
-      for (let i = 0; i < D.length; i += step) xt += `<text x="${xOf(i).toFixed(1)}" y="${H-8}" text-anchor="middle" fill="${mu}" font-size="12" font-family="monospace">${D[i]}</text>`;
-      if ((D.length - 1) % step > step / 2) xt += `<text x="${xOf(D.length-1).toFixed(1)}" y="${H-8}" text-anchor="end" fill="${mu}" font-size="12" font-family="monospace">${D[D.length-1]}</text>`;
+      for (let i = 0; i < D.length; i += step) xt += `<text x="${xOf(i).toFixed(1)}" y="${H-8}" text-anchor="middle" fill="${mu}" font-size="12" font-family="monospace">${fmtLbl(D[i])}</text>`;
+      if ((D.length - 1) % step > step / 2) xt += `<text x="${xOf(D.length-1).toFixed(1)}" y="${H-8}" text-anchor="end" fill="${mu}" font-size="12" font-family="monospace">${fmtLbl(D[D.length-1])}</text>`;
 
       S.forEach(s => {
         const col = cssVar(s.col); let d = '', open = false;
@@ -710,7 +717,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const i = Math.max(0, Math.min(D.length - 1, Math.round(((mx - pL) / pW) * (D.length - 1))));
         const cx = xOf(i);
         xh.setAttribute('x1', cx); xh.setAttribute('x2', cx); xh.style.display = 'block';
-        tip.innerHTML = `<div style="font-weight:700;margin-bottom:3px">${D[i]}</div>` + S.map(s => {
+        tip.innerHTML = `<div style="font-weight:700;margin-bottom:3px">${fmtLbl(D[i])}</div>` + S.map(s => {
           const v = s.values[i];
           return `<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:${cssVar(s.col)}">● ${s.sh||s.n}</span><span>${v!==null&&v!==undefined?(s.fmt?s.fmt(v):v):'N/A'}</span></div>`;
         }).join('');
